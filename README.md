@@ -24,7 +24,10 @@ Each push to `main` builds a noarch RPM in a Fedora container and publishes it a
 sudo dnf install https://github.com/ludwize/kravos-player-desktop/releases/download/vX.Y.Z/dzuboks-X.Y.Z-1.fcNN.noarch.rpm
 ```
 
-The app shows a notice when a newer release exists.
+After that, Džuboks updates itself. It checks GitHub at start and every 6 hours (also *Main menu → Check for
+Updates*). When there is a new version, click **Update** in the notice. The app downloads the RPM, checks its SHA-256
+against the release and installs it with `pkexec dnf install`, using Fedora's normal password prompt. Then it offers
+**Restart**.
 
 Run from a checkout:
 

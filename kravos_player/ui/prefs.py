@@ -89,6 +89,16 @@ class Preferences(Adw.PreferencesDialog):
         st.add(self.off_row)
         self._usage()
 
+        upd = Adw.PreferencesGroup(title="Updates")
+        page.add(upd)
+        from .. import __version__
+        r = Adw.ActionRow(title=f"Džuboks {__version__}",
+                          subtitle="Checked at start and every 6 hours; installing asks for your password")
+        b = Gtk.Button(label="Check now", valign=Gtk.Align.CENTER)
+        b.connect("clicked", lambda *_: win.get_application().activate_action("check-update", None))
+        r.add_suffix(b)
+        upd.add(r)
+
     def _render_folders(self):
         for r in self._folder_rows:
             self.folders.remove(r)

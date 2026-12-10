@@ -75,6 +75,7 @@ class MainWindow(Adw.ApplicationWindow):
         s1.append("Preferences", "app.preferences")
         menu.append_section(None, s1)
         s2 = Gio.Menu()
+        s2.append("Check for Updates", "app.check-update")
         s2.append("Keyboard Shortcuts", "app.shortcuts")
         s2.append(f"About {APP_NAME}", "app.about")
         menu.append_section(None, s2)
@@ -276,6 +277,13 @@ class MainWindow(Adw.ApplicationWindow):
         self.banner.set_title(GLib.markup_escape_text(title))
         self.banner.set_button_label(button)
         self.banner.set_revealed(True)
+
+    def show_progress_banner(self, text):
+        self._show_banner("update", text)
+
+    def hide_progress_banner(self):
+        if self._banner_kind == "update":
+            self._hide_banner()
 
     def _hide_banner(self):
         self._banner_kind = None

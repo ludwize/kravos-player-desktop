@@ -19,6 +19,8 @@ Requires:       python3-requests
 Requires:       gtk4
 Requires:       libadwaita >= 1.5
 Requires:       libsecret
+# in-app updates run `pkexec dnf install`
+Requires:       polkit
 Requires:       gstreamer1
 Requires:       gstreamer1-plugins-base
 # souphttpsrc, flac, mpg123 (MP3), ID3 parsing

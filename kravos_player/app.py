@@ -69,6 +69,9 @@ class App(Adw.Application):
         self.ctx = None
         self.win = None
         self.mpris = None
+        self.restart_requested = False
+        self._offered = None
+        self._updating = False
 
     def do_startup(self):
         Adw.Application.do_startup(self)
@@ -99,7 +102,8 @@ class App(Adw.Application):
             self.win = MainWindow(self, self.ctx)
             if self.ctx.auth.connected and self.ctx.settings["roots"]:
                 GLib.timeout_add_seconds(3, self._auto_scan)
-            GLib.timeout_add_seconds(8, self._check_update)
+            GLib.timeout_add_seconds(8, lambda: (self._check_update(), False)[1])
+            GLib.timeout_add_seconds(6 * 3600, self._check_update)
             self.ctx.cast.start_discovery()
         self.win.present()
 
@@ -121,6 +125,7 @@ class App(Adw.Application):
         add("scan", lambda: self.ctx.scanner.start(False), ["<Ctrl>r"])
         add("about", self._about)
         add("shortcuts", self._shortcuts, ["<Ctrl>question"])
+        add("check-update", lambda: self._check_update(manual=True))
         self.set_accels_for_action("win.search", ["<Ctrl>f"])
         self.set_accels_for_action("win.next", ["<Ctrl>Right"])
         self.set_accels_for_action("win.previous", ["<Ctrl>Left"])
@@ -141,24 +146,67 @@ class App(Adw.Application):
         dlg.add_response("ok", "OK")
         dlg.present(self.win)
 
-    def _check_update(self):
+    # ------------------------------------------------------------------ updates
+
+    def _check_update(self, manual: bool = False):
+        from . import updater
         from .ui.common import run_async
 
-        def check():
-            import requests
-            r = requests.get(f"https://api.github.com/repos/{REPO}/releases/latest", timeout=10)
-            if r.status_code != 200:
-                return None
-            tag = r.json().get("tag_name", "").lstrip("v")
-            return tag if _newer(tag, __version__) else None
+        def done(rel):
+            if not self.win:
+                return
+            if rel is None:
+                if manual:
+                    self.win.toast(f"Džuboks {__version__} is the newest version")
+                return
+            if not manual and rel.version == self._offered:
+                return
+            self._offered = rel.version
+            if updater.installed_from_rpm():
+                self.win.toast(f"Džuboks {rel.version} is available", "Update", lambda: self.update_to(rel))
+            else:
+                self.win.toast(f"Džuboks {rel.version} is available", "Open",
+                               lambda: Gtk.UriLauncher.new(rel.page).launch(self.win, None, None))
 
-        def done(tag):
-            if tag and self.win:
-                url = f"https://github.com/{REPO}/releases/latest"
-                self.win.toast(f"Džuboks {tag} is available", "Download",
-                               lambda: Gtk.UriLauncher.new(url).launch(self.win, None, None))
-        run_async(check, done)
-        return False
+        def fail(e):
+            if manual and self.win:
+                self.win.toast(f"Couldn't check for updates: {e}")
+        run_async(updater.available, done, fail)
+        return True  # keep the periodic timer
+
+    def update_to(self, rel):
+        from . import updater
+        from .ui.common import run_async
+        win = self.win
+        if self._updating:
+            return
+        self._updating = True
+        win.show_progress_banner(f"Downloading Džuboks {rel.version}…")
+
+        def progress(f):
+            GLib.idle_add(lambda: (win.show_progress_banner(f"Downloading Džuboks {rel.version}… {f:.0%}"), False)[1])
+
+        def downloaded(path):
+            win.show_progress_banner("Installing — enter your password in the system prompt…")
+            updater.install(path, installed)
+
+        def installed(ok, msg):
+            self._updating = False
+            win.hide_progress_banner()
+            if ok:
+                win.toast(f"Updated to {rel.version}", "Restart", self.restart)
+            else:
+                win.toast(f"Update not installed: {msg}")
+
+        def fail(e):
+            self._updating = False
+            win.hide_progress_banner()
+            win.toast(f"Update failed: {e}")
+        run_async(lambda: updater.download(rel, progress), downloaded, fail)
+
+    def restart(self):
+        self.restart_requested = True
+        self.quit()
 
     def do_shutdown(self):
         if self.ctx:
@@ -169,20 +217,17 @@ class App(Adw.Application):
         Adw.Application.do_shutdown(self)
 
 
-def _newer(a: str, b: str) -> bool:
-    def parts(v):
-        return [int(x) if x.isdigit() else 0 for x in v.split(".")]
-    try:
-        return parts(a) > parts(b)
-    except ValueError:
-        return False
-
 
 def main():
     logging.basicConfig(level=logging.DEBUG if os.environ.get("DZUBOKS_DEBUG") else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     app = App()
-    return app.run(sys.argv)
+    code = app.run(sys.argv)
+    if app.restart_requested:
+        # The new version's files are on disk now: start it in place of this process.
+        launcher = "/usr/bin/dzuboks" if os.path.exists("/usr/bin/dzuboks") else sys.argv[0]
+        os.execv(sys.executable, [sys.executable, launcher])
+    return code
 
 
 if __name__ == "__main__":
