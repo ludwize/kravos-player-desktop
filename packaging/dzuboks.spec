@@ -23,6 +23,9 @@ Requires:       gstreamer1
 Requires:       gstreamer1-plugins-base
 # souphttpsrc, flac, mpg123 (MP3), ID3 parsing
 Requires:       gstreamer1-plugins-good
+# souphttpsrc dlopens libsoup 3 at runtime; HTTPS radio needs a TLS backend
+Requires:       libsoup3
+Requires:       glib-networking
 # HLS radio and AAC/M4A
 Recommends:     gstreamer1-plugins-bad-free
 Recommends:     gstreamer1-plugin-libav

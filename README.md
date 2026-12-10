@@ -27,7 +27,7 @@ The app shows a notice when a newer release exists.
 Run from a checkout:
 
 ```sh
-sudo dnf install python3-gobject python3-requests gtk4 libadwaita libsecret \
+sudo dnf install python3-gobject python3-requests gtk4 libadwaita libsecret libsoup3 glib-networking \
     gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugin-libav
 ./bin/dzuboks
 ```

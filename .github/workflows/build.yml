@@ -23,7 +23,7 @@ jobs:
           dnf -y install --setopt=install_weak_deps=False \
             git rpm-build rpmdevtools python3-devel desktop-file-utils libappstream-glib \
             python3-pytest python3-gobject python3-requests python3-mutagen \
-            gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good lame flac
+            gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good libsoup3 glib-networking lame flac
 
       - uses: actions/checkout@v4
 
