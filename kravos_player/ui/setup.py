@@ -138,7 +138,7 @@ class DrivePicker(Adw.Dialog):
         return page, content
 
     def _root_page(self):
-        page, content = self._page("Google Drive", "root", None)
+        page, content = self._page("Google Drive", "home", None)
         lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, margin_start=12, margin_end=12, margin_top=12)
         lb.add_css_class("boxed-list")
         for title, icon, fid in (("My Drive", "drive-harddisk-symbolic", "root"),
@@ -153,7 +153,8 @@ class DrivePicker(Adw.Dialog):
 
     def _open(self, fid: str, name: str):
         add = None if fid == "__shared__" else (fid, name)
-        page, content = self._page(name, fid, add)
+        self._n = getattr(self, "_n", 0) + 1
+        page, content = self._page(name, f"f{self._n}:{fid}", add)
         spinner = Gtk.Spinner(spinning=True, width_request=32, height_request=32, vexpand=True,
                               halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
         content.append(spinner)
