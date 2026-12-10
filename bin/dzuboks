@@ -1,0 +1,14 @@
+#!/usr/bin/python3
+import os
+import sys
+
+# Installed layout: /usr/share/dzuboks/kravos_player. From a checkout: <repo>/kravos_player.
+here = os.path.dirname(os.path.realpath(__file__))
+for base in ("/usr/share/dzuboks", os.path.dirname(here)):
+    if os.path.isdir(os.path.join(base, "kravos_player")):
+        sys.path.insert(0, base)
+        break
+
+from kravos_player.app import main  # noqa: E402
+
+sys.exit(main())

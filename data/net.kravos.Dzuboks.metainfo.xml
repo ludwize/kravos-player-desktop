@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>net.kravos.Dzuboks</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Džuboks</name>
+  <summary>Play your music from Google Drive</summary>
+  <description>
+    <p>Džuboks streams MP3 and FLAC straight from your Google Drive folders, with album art, gapless playback,
+    offline downloads, a streaming cache and internet radio.</p>
+  </description>
+  <launchable type="desktop-id">net.kravos.Dzuboks.desktop</launchable>
+  <developer id="net.kravos"><name>Goran Kravos</name></developer>
+  <url type="homepage">https://github.com/ludwize/kravos-player-desktop</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0" date="2026-12-10"/>
+  </releases>
+</component>

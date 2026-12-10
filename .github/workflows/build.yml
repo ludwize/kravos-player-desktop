@@ -1,0 +1,69 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rpm:
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    timeout-minutes: 30
+    steps:
+      - name: Tools
+        run: |
+          dnf -y install --setopt=install_weak_deps=False \
+            git rpm-build rpmdevtools python3-devel desktop-file-utils libappstream-glib \
+            python3-pytest python3-gobject python3-requests python3-mutagen \
+            gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good lame flac
+
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: |
+          VER="1.0.${{ github.run_number }}"
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          sed -i "s/^__version__ = .*/__version__ = \"$VER\"/" kravos_player/__init__.py
+          sed -i "s/<release version=\"[^\"]*\"/<release version=\"$VER\"/" data/net.kravos.Dzuboks.metainfo.xml
+
+      - name: Tests
+        run: python3 -m pytest -q tests
+
+      - name: Build RPM
+        run: |
+          rpmdev-setuptree
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          mkdir -p /tmp/src/dzuboks-$VER
+          cp -a kravos_player bin data LICENSE README.md /tmp/src/dzuboks-$VER/
+          tar -C /tmp/src -czf ~/rpmbuild/SOURCES/dzuboks-$VER.tar.gz dzuboks-$VER
+          rpmbuild -bb --define "ver $VER" packaging/dzuboks.spec
+          mkdir -p out
+          cp ~/rpmbuild/RPMS/noarch/dzuboks-$VER-*.rpm out/
+          echo "RPM=$(basename out/*.rpm)" >> "$GITHUB_ENV"
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dzuboks-rpm
+          path: out/*.rpm
+
+      - name: Release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VER }}
+          name: Džuboks ${{ env.VER }}
+          files: out/*.rpm
+          body: |
+            Install or update on Fedora:
+            ```
+            sudo dnf install https://github.com/${{ github.repository }}/releases/download/v${{ env.VER }}/${{ env.RPM }}
+            ```

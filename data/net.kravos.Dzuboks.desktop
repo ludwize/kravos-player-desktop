@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Džuboks
+GenericName=Music Player
+Comment=Play your music from Google Drive — MP3, FLAC, offline downloads and internet radio
+Exec=dzuboks
+Icon=net.kravos.Dzuboks
+Terminal=false
+Categories=GTK;GNOME;AudioVideo;Audio;Player;
+Keywords=music;audio;player;drive;flac;mp3;radio;
+StartupNotify=true
+DBusActivatable=false
+SingleMainWindow=true
