@@ -41,6 +41,9 @@ class Context:
         self.downloads = Downloads(self.drive, self.library, self.stream_cache)
         self.proxy = Proxy(self.library, self.stream_cache, self.downloads, self.drive)
         self.radio_api = RadioApi()
+        from .cast import CAST_PORT, CastManager
+        self.cast = CastManager(lambda ip: Proxy(self.library, self.stream_cache, self.downloads, self.drive,
+                                                 host=ip, port=CAST_PORT, public_ip=ip, art_store=self.art))
         # UI callbacks for download changes; a callback returning False is dropped.
         self.downloads_changed: list = []
         self.downloads.listeners.append(lambda tid: GLib.idle_add(self._dispatch_download, tid))
@@ -97,6 +100,7 @@ class App(Adw.Application):
             if self.ctx.auth.connected and self.ctx.settings["roots"]:
                 GLib.timeout_add_seconds(3, self._auto_scan)
             GLib.timeout_add_seconds(8, self._check_update)
+            self.ctx.cast.start_discovery()
         self.win.present()
 
     def _auto_scan(self):
@@ -159,6 +163,7 @@ class App(Adw.Application):
     def do_shutdown(self):
         if self.ctx:
             self.ctx.player.shutdown()
+            self.ctx.cast.shutdown()
             self.ctx.settings.save()
             self.ctx.proxy.shutdown()
         Adw.Application.do_shutdown(self)

@@ -168,3 +168,146 @@ def test_gapless_queue_advances(env):
     assert seen[:2] == ["s1", "s2"], seen  # second song arrived via about-to-finish (gapless path)
     assert states[0] == PLAYING and states[-1] == STOPPED
     player.shutdown()
+
+
+# ---------------------------------------------------------------------- Chromecast
+
+class FakeStatus:
+    def __init__(self, state, reason=None, title=None):
+        self.player_state, self.idle_reason, self.title = state, reason, title
+
+
+class FakeCast:
+    class device:
+        uuid, name = "u1", "Dnevna soba"
+
+    name = "Dnevna soba"
+
+    def __init__(self):
+        self.loads, self.calls, self.pos, self.closed = [], [], 0, False
+
+    def load_track(self, t, seek_ms=0, autoplay=True):
+        self.loads.append((t.id, seek_ms, autoplay))
+
+    def load_station(self, st, url):
+        self.loads.append(("radio", url))
+
+    def recently_loaded(self):
+        return False
+
+    def play(self): self.calls.append("play")
+    def pause(self): self.calls.append("pause")
+    def stop(self): self.calls.append("stop")
+    def seek(self, ms): self.calls.append(("seek", ms))
+    def set_volume(self, v): self.calls.append(("vol", round(v, 2)))
+    def position_ms(self): return self.pos
+    def close(self, wait=False): self.closed = True
+
+
+def _ctx(env):
+    from kravos_player.radio import RadioApi
+    ctx = Ctx()
+    ctx.settings, ctx.proxy, ctx.stream_cache = env["settings"], env["proxy"], env["cache"]
+    ctx.downloads, ctx.library, ctx.radio_api = env["downloads"], env["lib"], RadioApi()
+    return ctx
+
+
+def pump(ms=200):
+    ctx = GLib.MainContext.default()
+    end = time.monotonic() + ms / 1000
+    while time.monotonic() < end:
+        ctx.iteration(False)
+        time.sleep(0.005)
+
+
+def test_cast_handover_and_queue(env):
+    from kravos_player.player import PAUSED, PLAYING, Player
+    p = Player(_ctx(env))
+    p.pipe.set_property("audio-sink", Gst.ElementFactory.make("fakesink", None))
+    lib = env["lib"]
+    p.play_tracks([lib.track("s1"), lib.track("s2")], 0)
+    p.pause()
+    p._resume_ms = 0
+    cast = FakeCast()
+    p.start_cast(cast)
+    assert cast.loads[0][0] == "s1" and cast.loads[0][2] is False
+    assert p.state == PAUSED
+    p.play()
+    assert "play" in cast.calls and p.state == PLAYING
+    p.seek(30000)
+    assert ("seek", 30000) in cast.calls
+    p.set_volume(0.5)
+    assert ("vol", 0.5) in cast.calls
+    # The TV finished the song: the next one goes to the TV.
+    p.on_cast_status(cast, FakeStatus("IDLE", "FINISHED"))
+    pump()
+    assert p.current.id == "s2" and cast.loads[-1] == ("s2", 0, True)
+    # Last song finished, no repeat: stop.
+    p.on_cast_status(cast, FakeStatus("IDLE", "FINISHED"))
+    pump()
+    assert p.state == "stopped"
+    # Back to the computer at the TV's position, paused.
+    p.jump(1)
+    cast.pos = 42000
+    p.stop_cast()
+    assert cast.closed and p.cast is None and p.state == PAUSED and p.position_ms() == 42000
+    p.shutdown()
+
+
+def test_status_from_old_session_is_ignored(env):
+    from kravos_player.player import Player
+    p = Player(_ctx(env))
+    p.pipe.set_property("audio-sink", Gst.ElementFactory.make("fakesink", None))
+    p.play_tracks([env["lib"].track("s1"), env["lib"].track("s2")], 0)
+    old, new = FakeCast(), FakeCast()
+    p.start_cast(old)
+    p.start_cast(new)
+    assert old.closed
+    p.on_cast_status(old, FakeStatus("IDLE", "FINISHED"))
+    pump()
+    assert p.current.id == "s1"
+    p.shutdown()
+
+
+def test_lan_proxy_art_and_radio_relay(env, tmp_path):
+    import http.server
+    from kravos_player.proxy import Proxy
+
+    # A tiny "radio station" over plain HTTP.
+    class Radio(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.end_headers()
+            self.wfile.write(b"ICY" * 1000)
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Radio)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    art = tmp_path / "cover.jpg"
+    art.write_bytes(b"\xff\xd8jpeg")
+
+    class Art:
+        def resolve_blocking(self, ref):
+            return art if ref else None
+    lib = env["lib"]
+    t = lib.track("s1")
+    t.art = f"file:{art}"
+    lib.upsert_tracks([t])
+    lan = Proxy(lib, env["cache"], env["downloads"], env["drive"], host="127.0.0.1", port=0,
+                public_ip="127.0.0.1", art_store=Art())
+    try:
+        st, h, body = get(lan.art_url("s1"))
+        assert st == 200 and body == b"\xff\xd8jpeg" and h["Content-Type"] == "image/jpeg"
+        url = lan.radio_url(f"http://127.0.0.1:{srv.server_port}/stream")
+        st, h, body = get(url)
+        assert st == 200 and body == b"ICY" * 1000 and h["Access-Control-Allow-Origin"] == "*"
+        with pytest.raises(urllib.error.HTTPError):
+            get(lan.base + "/r/unknown")
+        st, h, body = get(lan.url("s1"))
+        assert body == env["files"]["s1"] and h["Access-Control-Allow-Origin"] == "*"
+    finally:
+        lan.shutdown()
+        srv.shutdown()

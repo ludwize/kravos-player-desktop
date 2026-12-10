@@ -25,6 +25,14 @@ jobs:
             python3-pytest python3-gobject python3-requests python3-mutagen \
             gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good libsoup3 glib-networking lame flac
 
+      - name: Chromecast library (optional)
+        run: |
+          if dnf -y install --setopt=install_weak_deps=False python3-chromecast; then
+            echo "python3-chromecast is packaged in this Fedora"
+          else
+            echo "::warning::python3-chromecast not in this Fedora; users need: pip install --user pychromecast"
+          fi
+
       - uses: actions/checkout@v4
 
       - name: Version

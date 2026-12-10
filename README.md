@@ -11,6 +11,8 @@ straight from Google Drive folders.
 - **Streaming cache:** each song is written to an LRU cache while it plays, and the next song is prefetched.
 - **Offline downloads:** albums, folders or single songs are kept until you remove them, and they play without
   internet.
+- **Chromecast:** the cast button sends the queue or a radio station to a Chromecast or a speaker group, with
+  cover art on the TV. You can switch back to "This computer" and it continues at the same spot.
 - **Internet radio:** the radio-browser.info directory, country filter, quality filter, favourites, and your own
   stream URLs (.pls/.m3u/HLS). Now-playing titles come from ICY metadata.
 
@@ -49,6 +51,25 @@ Keyring (Secret Service). Only when no keyring is available does it fall back to
 > **7-day sign-out:** while the OAuth consent screen is in *Testing*, Google expires refresh tokens after 7 days.
 > To stay signed in, set the consent screen to *In production*. It can stay unverified for personal use: Google
 > then shows an "unverified app" warning once at sign-in.
+
+## Chromecast
+
+1. The Chromecast and the computer must be on the same network (Wi-Fi or cable, same router).
+2. Install the library. The RPM recommends it, but not every Fedora release ships it:
+   ```sh
+   sudo dnf install python3-chromecast     # if dnf doesn't find it:
+   pip install --user pychromecast
+   ```
+3. The Chromecast fetches songs from this computer on TCP port **47870**. Fedora Workstation's default firewall
+   zone already allows ports 1025–65535. With a stricter zone, open the port:
+   ```sh
+   sudo firewall-cmd --permanent --add-port=47870/tcp && sudo firewall-cmd --reload
+   ```
+   Discovery uses mDNS (UDP 5353), which Workstation also allows.
+
+Notes: songs are played one after another on the TV, but not gapless. Plain-HTTP radio stations go through the
+computer, because Chromecasts only accept HTTPS. Closing Džuboks stops casting, because the music comes from this
+computer.
 
 ## Files
 

@@ -29,6 +29,8 @@ Requires:       glib-networking
 # HLS radio and AAC/M4A
 Recommends:     gstreamer1-plugins-bad-free
 Recommends:     gstreamer1-plugin-libav
+# Chromecast (optional: the cast button explains how to add it when missing)
+Recommends:     python3-chromecast
 
 %description
 Džuboks streams MP3 and FLAC from your Google Drive folders with album art, gapless
@@ -52,6 +54,8 @@ install -Dm644 data/icons/hicolor/scalable/apps/%{appid}.svg \
     %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/%{appid}.svg
 install -Dm644 data/icons/hicolor/symbolic/apps/%{appid}-symbolic.svg \
     %{buildroot}%{_datadir}/icons/hicolor/symbolic/apps/%{appid}-symbolic.svg
+install -Dm644 data/icons/hicolor/symbolic/apps/%{appid}-cast-symbolic.svg \
+    %{buildroot}%{_datadir}/icons/hicolor/symbolic/apps/%{appid}-cast-symbolic.svg
 %py_byte_compile %{python3} %{buildroot}%{_datadir}/%{name}/kravos_player
 
 %check
@@ -67,6 +71,7 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{appid}.metai
 %{_metainfodir}/%{appid}.metainfo.xml
 %{_datadir}/icons/hicolor/scalable/apps/%{appid}.svg
 %{_datadir}/icons/hicolor/symbolic/apps/%{appid}-symbolic.svg
+%{_datadir}/icons/hicolor/symbolic/apps/%{appid}-cast-symbolic.svg
 
 %changelog
 * Thu Dec 10 2026 Goran Kravos <goran@kravos.net> - 1.0.0-1

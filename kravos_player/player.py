@@ -31,6 +31,7 @@ class Player(GObject.Object):
         "options-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
         "seeked": (GObject.SignalFlags.RUN_FIRST, None, (GObject.TYPE_INT64,)),
         "error": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        "cast-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
     def __init__(self, app_ctx):
@@ -50,6 +51,7 @@ class Player(GObject.Object):
         self.station: Optional[Station] = None
         self.radio_title: Optional[str] = None
         self.state = STOPPED
+        self.cast = None  # CastSession while playing on a Chromecast
 
         self._lock = threading.Lock()
         self._pending_index: Optional[int] = None
@@ -209,6 +211,13 @@ class Player(GObject.Object):
         if t is None:
             return
         self._pending_index = None
+        if self.cast:
+            self._resume_ms = 0
+            self.cast.load_track(t, seek_ms, autoplay=play)
+            self._loaded = True
+            self._set_state(PLAYING if play else PAUSED)
+            self._track_started()
+            return
         self._resume_ms = seek_ms
         self.pipe.set_state(Gst.State.READY)
         self.pipe.set_property("uri", self.uri_for(t))
@@ -235,6 +244,15 @@ class Player(GObject.Object):
                 threading.Thread(target=self.cache.prefetch, args=(t.id, t.size), daemon=True).start()
 
     def play(self):
+        if self.cast:
+            if self.station and not self._loaded:
+                self.play_station(self.station)
+            elif not self._loaded:
+                self._load(play=True, seek_ms=self._resume_ms)
+            else:
+                self.cast.play()
+                self._set_state(PLAYING)
+            return
         if self.station:
             self.pipe.set_state(Gst.State.PLAYING)
             self._set_state(PLAYING)
@@ -248,6 +266,15 @@ class Player(GObject.Object):
         self._set_state(PLAYING)
 
     def pause(self):
+        if self.cast:
+            if self.station:
+                self.cast.stop()
+                self._loaded = False
+            else:
+                self.cast.pause()
+            self._set_state(PAUSED)
+            self._save_state()
+            return
         if self.station:
             # Live streams can't really pause: stop and reconnect on play.
             self.pipe.set_state(Gst.State.NULL)
@@ -268,6 +295,8 @@ class Player(GObject.Object):
 
     def stop(self):
         self._save_state()
+        if self.cast:
+            self.cast.stop()
         self.pipe.set_state(Gst.State.NULL)
         self._loaded = False
         self._set_state(STOPPED)
@@ -291,6 +320,10 @@ class Player(GObject.Object):
         self._load(play=True)
 
     def seek(self, ms: int):
+        if self.cast and self._loaded and not self.station:
+            self.cast.seek(ms)
+            self.emit("seeked", ms * 1000)
+            return
         if self.station or not self._loaded:
             self._resume_ms = ms
             return
@@ -300,6 +333,8 @@ class Player(GObject.Object):
             self.emit("seeked", ms * 1000)
 
     def position_ms(self) -> int:
+        if self.cast and self._loaded:
+            return self.cast.position_ms()
         if not self._loaded:
             return self._resume_ms
         ok, pos = self.pipe.query_position(Gst.Format.TIME)
@@ -309,6 +344,8 @@ class Player(GObject.Object):
         if self.station:
             return 0
         t = self.current
+        if self.cast:
+            return t.duration_ms if t else 0
         if self._loaded:
             ok, dur = self.pipe.query_duration(Gst.Format.TIME)
             if ok and dur > 0:
@@ -317,7 +354,10 @@ class Player(GObject.Object):
 
     def set_volume(self, v: float):
         self.volume = max(0.0, min(1.0, v))
-        self._apply_volume()
+        if self.cast:
+            self.cast.set_volume(self.volume)
+        else:
+            self._apply_volume()
         self.settings.set("volume", self.volume, save=False)
         self.emit("options-changed")
 
@@ -346,6 +386,10 @@ class Player(GObject.Object):
 
         def start(url):
             if self.station is not st:
+                return False
+            if self.cast:
+                self.cast.load_station(st, url)
+                self._loaded = True
                 return False
             self.pipe.set_property("uri", url)
             self._loaded = True
@@ -420,6 +464,86 @@ class Player(GObject.Object):
             self._load(play=True)
         return False
 
+    # ------------------------------------------------------------------ chromecast
+
+    def start_cast(self, session):
+        """Moves playback to a Chromecast, continuing where the computer was."""
+        was_playing = self.state == PLAYING
+        pos = 0 if self.station else self.position_ms()
+        self.pipe.set_state(Gst.State.NULL)
+        self._loaded = False
+        if self.cast:
+            self.cast.close()
+        self.cast = session
+        session.set_volume(self.volume)
+        self.emit("cast-changed")
+        if self.station:
+            if was_playing:
+                self.play_station(self.station)
+            else:
+                self._set_state(PAUSED)
+        elif self.current:
+            self._load(play=was_playing, seek_ms=pos)
+
+    def stop_cast(self):
+        """Back to the computer's speakers, paused at the same spot."""
+        s = self.cast
+        if s is None:
+            return
+        pos = 0 if self.station else s.position_ms()
+        self.cast = None
+        s.close()
+        self._loaded = False
+        self._resume_ms = pos
+        self._apply_volume()
+        self._set_state(PAUSED if self.item else STOPPED)
+        self.emit("cast-changed")
+        self.emit("track-changed")
+
+    def on_cast_status(self, session, status):
+        """From pychromecast's thread."""
+        GLib.idle_add(self._cast_status, session, status)
+
+    def _cast_status(self, session, status):
+        if session is not self.cast:
+            return False
+        if status is None:  # load failed
+            what = self.station.name if self.station else (self.current.title if self.current else "")
+            self.emit("error", f"The Chromecast couldn't play “{what}”")
+            if not self.station and self._next_index(auto=False) is not None:
+                GLib.timeout_add(800, self._skip_after_error)
+            return False
+        st = status.player_state
+        if st in ("PLAYING", "BUFFERING"):
+            self._set_state(PLAYING)
+        elif st == "PAUSED":
+            self._set_state(PAUSED)
+        elif st == "IDLE" and not session.recently_loaded():
+            reason = status.idle_reason
+            if reason == "FINISHED" and not self.station:
+                n = self._next_index(auto=True)
+                if n is not None:
+                    self.index = n
+                    self._load(play=True)
+                else:
+                    self._loaded = False
+                    self._set_state(STOPPED)
+            elif reason == "ERROR":
+                self._loaded = False
+                self.emit("error", "Playback on the Chromecast failed")
+                if not self.station and self._next_index(auto=False) is not None:
+                    GLib.timeout_add(800, self._skip_after_error)
+                else:
+                    self._set_state(STOPPED)
+            elif reason == "CANCELLED":
+                # Stopped from the TV remote or another phone.
+                self._loaded = False
+                self._set_state(PAUSED)
+        if self.station and status.title and status.title != self.station.name and status.title != self.radio_title:
+            self.radio_title = status.title
+            self.emit("track-changed")
+        return False
+
     # ------------------------------------------------------------------ persistence
 
     def restore(self):
@@ -450,6 +574,10 @@ class Player(GObject.Object):
 
     def shutdown(self):
         self._save_state()
+        if self.cast:
+            # The songs come from this computer, so the TV can't go on without it.
+            self.cast.close(wait=True)
+            self.cast = None
         self.pipe.set_state(Gst.State.NULL)
 
     @property
